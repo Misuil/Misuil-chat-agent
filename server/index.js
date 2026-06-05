@@ -22,6 +22,7 @@ const config = {
   apiKey: process.env.QWEN_API_KEY,
   baseUrl: (process.env.QWEN_BASE_URL || 'https://dashscope.aliyuncs.com/compatible-mode/v1').replace(/\/$/, ''),
   model: process.env.QWEN_MODEL || 'qwen-plus',
+  host: process.env.SERVER_HOST || '127.0.0.1',
   port: Number(process.env.SERVER_PORT || 8787)
 };
 
@@ -109,7 +110,7 @@ async function createMcpSession() {
 
   mcpSessionPromise = (async () => {
     const client = new McpClient({
-      name: 'yuan-agent-chat-orchestrator',
+      name: 'Misuil-chat-orchestrator',
       version: '1.0.0'
     });
 
@@ -190,9 +191,26 @@ function buildToolDefinitions(tools) {
   }));
 }
 
+function parseToolArguments(rawArguments) {
+  if (!rawArguments) {
+    return {};
+  }
+
+  try {
+    return JSON.parse(rawArguments);
+  } catch {
+    throw createAppError(
+      'INVALID_TOOL_ARGUMENTS',
+      '工具参数解析失败',
+      `模型返回了无法解析的工具参数：${rawArguments}`,
+      400
+    );
+  }
+}
+
 async function executeToolCallWithMcp(client, toolCall) {
   const name = toolCall.function?.name || 'unknown';
-  const args = toolCall.function?.arguments ? JSON.parse(toolCall.function.arguments) : {};
+  const args = parseToolArguments(toolCall.function?.arguments);
   const result = await client.callTool({
     name,
     arguments: args
@@ -261,6 +279,10 @@ app.get('/api/knowledge', async (_, res) => {
 app.post('/api/knowledge/upload', upload.array('files'), async (req, res) => {
   try {
     const files = Array.isArray(req.files) ? req.files : [];
+    if (!files.length) {
+      throw createAppError('EMPTY_UPLOAD', '没有选择知识文件', '请先选择 `.md`、`.markdown`、`.txt` 或 `.json` 文件。', 400);
+    }
+
     const session = await createMcpSession();
     const result = await session.client.callTool({
       name: 'ingest_knowledge_documents',
@@ -392,7 +414,7 @@ app.post('/api/chat/stream', async (req, res) => {
       });
 
       for (const toolCall of toolCalls) {
-        const previewArgs = toolCall.function?.arguments ? JSON.parse(toolCall.function.arguments) : {};
+        const previewArgs = parseToolArguments(toolCall.function?.arguments);
         sendSse(res, 'tool', {
           id: toolCall.id,
           name: toolCall.function?.name,
@@ -491,6 +513,6 @@ app.get('*', (_, res) => {
   res.sendFile(path.resolve(__dirname, '../dist/index.html'));
 });
 
-app.listen(config.port, '127.0.0.1', () => {
-  console.log(`Server running at http://127.0.0.1:${config.port}`);
+app.listen(config.port, config.host, () => {
+  console.log(`Server running at http://${config.host}:${config.port}`);
 });

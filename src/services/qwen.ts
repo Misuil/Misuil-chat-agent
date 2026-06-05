@@ -1,5 +1,23 @@
 import type { ApiErrorPayload, BackendStreamEvent, QwenMessage, ServerDocumentResponse } from '@/types/chat';
 
+const MAX_STREAM_RETRY_COUNT = 3;
+const BASE_RETRY_DELAY_MS = 500;
+const MAX_RETRY_DELAY_MS = 4_000;
+
+class StreamApiError extends Error {
+  code?: string;
+  details?: string;
+  status?: number;
+
+  constructor(message: string, details?: string, code?: string, status?: number) {
+    super(details ? `${message}\n${details}` : message);
+    this.name = 'StreamApiError';
+    this.code = code;
+    this.details = details;
+    this.status = status;
+  }
+}
+
 function formatApiError(payload: Partial<ApiErrorPayload>, fallback: string) {
   const message = payload.error || fallback;
   return payload.details ? `${message}\n${payload.details}` : message;
@@ -12,10 +30,56 @@ function parseSseChunk(chunk: string) {
   return { event, data };
 }
 
-export async function streamAgentChat(
+function safeParseJson(data: string) {
+  try {
+    return JSON.parse(data);
+  } catch {
+    return {};
+  }
+}
+
+function isAbortError(error: unknown) {
+  return error instanceof DOMException && error.name === 'AbortError';
+}
+
+function isRetryableStreamError(error: unknown) {
+  if (isAbortError(error)) {
+    return false;
+  }
+
+  if (error instanceof StreamApiError) {
+    if (error.status && (error.status === 408 || error.status === 429 || error.status >= 500)) {
+      return true;
+    }
+
+    return ['NETWORK_UNREACHABLE', 'RATE_LIMITED', 'QWEN_HTTP_ERROR', 'UNKNOWN_ERROR'].includes(error.code || '');
+  }
+
+  return error instanceof TypeError;
+}
+
+async function waitForRetry(attemptIndex: number, signal?: AbortSignal) {
+  const delay = Math.min(BASE_RETRY_DELAY_MS * 2 ** attemptIndex, MAX_RETRY_DELAY_MS);
+
+  await new Promise<void>((resolve, reject) => {
+    const timer = window.setTimeout(resolve, delay);
+
+    signal?.addEventListener(
+      'abort',
+      () => {
+        window.clearTimeout(timer);
+        reject(new DOMException('请求已取消', 'AbortError'));
+      },
+      { once: true }
+    );
+  });
+}
+
+async function runStreamAgentChatOnce(
   messages: QwenMessage[],
   onEvent: (event: BackendStreamEvent) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onStreamEvent?: () => void
 ) {
   const response = await fetch('/api/chat/stream', {
     method: 'POST',
@@ -27,8 +91,14 @@ export async function streamAgentChat(
   });
 
   if (!response.ok || !response.body) {
-    const text = await response.text().catch(() => '');
-    throw new Error(text || `请求失败：${response.status}`);
+    let payload: Partial<ApiErrorPayload> = {};
+    try {
+      payload = await response.json();
+    } catch {
+      payload = {};
+    }
+    const text = payload.error || (await response.text().catch(() => ''));
+    throw new StreamApiError(text || `请求失败：${response.status}`, payload.details, payload.code, response.status);
   }
 
   const reader = response.body.getReader();
@@ -50,7 +120,13 @@ export async function streamAgentChat(
 
     for (const segment of segments) {
       const { event, data } = parseSseChunk(segment);
-      const payload = JSON.parse(data);
+      const payload = safeParseJson(data);
+
+      if (event === 'error') {
+        throw new StreamApiError(payload.message || '请求失败', payload.details, payload.code);
+      }
+
+      onStreamEvent?.();
 
       if (event === 'token') {
         onEvent({ type: 'token', token: payload.token });
@@ -78,18 +154,35 @@ export async function streamAgentChat(
         onEvent({ type: 'citations', citations: payload.citations || [] });
       }
 
-      if (event === 'error') {
-        onEvent({
-          type: 'error',
-          message: payload.message || '请求失败',
-          details: payload.details,
-          code: payload.code
-        });
-      }
-
       if (event === 'done') {
         onEvent({ type: 'done', citations: payload.citations || [], tools: payload.tools || [] });
       }
+    }
+  }
+}
+
+export async function streamAgentChat(
+  messages: QwenMessage[],
+  onEvent: (event: BackendStreamEvent) => void,
+  signal?: AbortSignal
+) {
+  let retryCount = 0;
+
+  while (retryCount < MAX_STREAM_RETRY_COUNT) {
+    let hasStreamEvent = false;
+
+    try {
+      await runStreamAgentChatOnce(messages, onEvent, signal, () => {
+        hasStreamEvent = true;
+      });
+      return;
+    } catch (error) {
+      if (signal?.aborted || hasStreamEvent || !isRetryableStreamError(error) || retryCount === MAX_STREAM_RETRY_COUNT - 1) {
+        throw error;
+      }
+
+      await waitForRetry(retryCount, signal);
+      retryCount += 1;
     }
   }
 }

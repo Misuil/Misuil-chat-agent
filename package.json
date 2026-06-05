@@ -8,6 +8,9 @@
     "dev:client": "vite",
     "dev:server": "node ./server/index.js",
     "build": "vue-tsc -b && vite build",
+    "start": "NODE_ENV=production node ./server/index.js",
+    "pm2:start": "pm2 start ecosystem.config.cjs",
+    "pm2:reload": "pm2 reload ecosystem.config.cjs --update-env",
     "preview": "vite preview"
   },
   "dependencies": {

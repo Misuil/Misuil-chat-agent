@@ -1,8 +1,8 @@
-# yuan-agent
+# Misuil
 
 > A lightweight Agent chat workspace built with Vue 3, Vite, Pinia, TypeScript and Express.
 
-`yuan-agent` 是一个面向大模型对话与 Agent 场景的 Web 端演示项目，聚焦以下核心能力：
+`Misuil` 是一个面向大模型对话与 Agent 场景的 Web 端演示项目，聚焦以下核心能力：
 
 - 流式响应与多轮上下文管理
 - RAG 检索增强与引用来源展示
@@ -104,6 +104,12 @@
 
 ## Quick Start
 
+### 0. Requirements
+
+- Node.js 18+（推荐 20+）
+- npm 9+
+- 可用的 DashScope / Qwen API Key
+
 ### 1. Install dependencies
 
 ```bash
@@ -139,11 +145,49 @@ npm run dev
 - Frontend: `http://localhost:5173/`
 - Backend: `http://127.0.0.1:8787/`
 
+也可以分别启动，便于排查问题：
+
+```bash
+npm run dev:server
+npm run dev:client
+```
+
+检查后端健康状态：
+
+```bash
+curl http://127.0.0.1:8787/api/health
+```
+
 ### 4. Build for production
 
 ```bash
 npm run build
 ```
+
+构建后可用同一个 Express 服务托管前端产物：
+
+```bash
+npm run dev:server
+```
+
+然后访问 `http://127.0.0.1:8787/`。
+
+## Demo Script
+
+适合演习时按下面顺序讲：
+
+1. 打开 `http://localhost:5173/`，先发送一个普通问题，展示流式输出和多轮上下文。
+2. 上传一份 `.md`、`.txt` 或 `.json` 文件，说明后端会分块、生成 Embedding，并通过 MCP 工具维护内存知识库。
+3. 提问“请结合我刚上传的资料总结重点”，观察工具调用状态和引用来源。
+4. 关闭 RAG，再问同一个问题，对比回答是否减少知识库依赖。
+5. 点击停止生成、新建会话、切换会话，展示长会话和本地持久化能力。
+
+## Troubleshooting
+
+- 页面能打开但无法回答：检查 `.env.local` 中的 `QWEN_API_KEY`，以及终端里的后端错误。
+- 上传知识文件失败：确认文件扩展名是 `.md`、`.markdown`、`.txt` 或 `.json`，且内容不是空的 UTF-8 文本。
+- 健康检查失败：先运行 `npm run dev:server`，再访问 `http://127.0.0.1:8787/api/health`。
+- 语音不可用：Web Speech API 依赖浏览器支持，建议优先用 Chrome 验证。
 
 ## How It Works
 

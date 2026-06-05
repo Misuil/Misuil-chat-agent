@@ -9,11 +9,36 @@ import {
 } from '@/services/qwen';
 import type { ChatMessage, ChatSession, KnowledgeDocument, QwenMessage, ToolInvocation } from '@/types/chat';
 
-const SESSION_STORAGE_KEY = 'yuan-agent-chat-sessions-v2';
-const ACTIVE_SESSION_KEY = 'yuan-agent-active-session-id-v2';
+const SESSION_STORAGE_KEY = 'Misuil-chat-sessions-v2';
+const ACTIVE_SESSION_KEY = 'Misuil-active-session-id-v2';
+
+function randomId() {
+  const cryptoApi = globalThis.crypto;
+
+  if (typeof cryptoApi?.randomUUID === 'function') {
+    return cryptoApi.randomUUID();
+  }
+
+  if (typeof cryptoApi?.getRandomValues === 'function') {
+    const bytes = cryptoApi.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+
+    const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, '0'));
+    return [
+      hex.slice(0, 4).join(''),
+      hex.slice(4, 6).join(''),
+      hex.slice(6, 8).join(''),
+      hex.slice(8, 10).join(''),
+      hex.slice(10, 16).join('')
+    ].join('-');
+  }
+
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 function uid(prefix: string) {
-  return `${prefix}-${crypto.randomUUID()}`;
+  return `${prefix}-${randomId()}`;
 }
 
 function createMessage(role: ChatMessage['role'], content: string): ChatMessage {
@@ -39,7 +64,7 @@ function createSession(title = '新对话'): ChatSession {
     title,
     createdAt: now,
     updatedAt: now,
-    messages: [createInitialAssistantMessage('你好，我是你的 yuan-agent 助手。你可以直接提问，也可以先上传资料，让我通过后端向量检索结合工具调用来回答。')]
+    messages: [createInitialAssistantMessage('你好，我是你的 Misuil 助手。你可以直接提问，也可以先上传资料，让我通过后端向量检索结合工具调用来回答。')]
   };
 }
 
@@ -104,7 +129,7 @@ function deserializeSessions() {
       const title = typeof session.title === 'string' && session.title.trim() ? session.title : '新对话';
       const messages = Array.isArray(session.messages) && session.messages.length
         ? session.messages
-        : [createInitialAssistantMessage('你好，我是你的 yuan-agent 助手。')];
+        : [createInitialAssistantMessage('你好，我是你的 Misuil 助手。')];
 
       return {
         ...session,
